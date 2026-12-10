@@ -1,0 +1,6 @@
+{
+  "name": "ARQFLOW",
+  "description": "Plataforma minimalista de gestão de projetos, fotografias, prazos e acompanhamento de clientes para arquitetos e designers de interiores.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

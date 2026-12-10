@@ -1,0 +1,406 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidShareToken(token) {
+      return token is string && token.size() >= 24 && token.size() <= 64 && token.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateString(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isOptionalDateString(val) {
+      return val is string && (val.size() == 0 || (val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')));
+    }
+
+    function isValidProjectType(val) {
+      return val in ['Residencial', 'Comercial', 'Interiores', 'Reforma', 'Corporativo', 'Paisagismo'];
+    }
+
+    function isValidProjectStatus(val) {
+      return val in ['Planejamento', 'Em andamento', 'Aguardando aprovação', 'Concluído', 'Pausado'];
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'studioName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'studioName', 'email', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.studioName is string && data.studioName.size() <= 120
+        && data.email is string && data.email.size() <= 160
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'clientName', 'clientContact', 'projectType',
+          'address', 'description', 'startDate', 'expectedEndDate', 'status',
+          'archived', 'shareToken', 'shareEnabled', 'coverPhotoUrl', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'clientName', 'clientContact', 'projectType',
+          'address', 'description', 'startDate', 'expectedEndDate', 'status',
+          'archived', 'shareToken', 'shareEnabled', 'coverPhotoUrl', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
+        && data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 140
+        && data.clientContact is string && data.clientContact.size() <= 120
+        && isValidProjectType(data.projectType)
+        && data.address is string && data.address.size() <= 240
+        && data.description is string && data.description.size() <= 4000
+        && isOptionalDateString(data.startDate)
+        && isOptionalDateString(data.expectedEndDate)
+        && isValidProjectStatus(data.status)
+        && data.archived is bool
+        && data.shareToken is string && (data.shareToken.size() == 0 || isValidShareToken(data.shareToken))
+        && data.shareEnabled is bool
+        && data.coverPhotoUrl is string && data.coverPhotoUrl.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProjectPhoto(data, projectId) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'imageUrl', 'mediaKey', 'caption', 'takenAt', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'imageUrl', 'mediaKey', 'caption', 'takenAt', 'createdAt'])
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.projectId is string && data.projectId == projectId && isValidId(data.projectId)
+        && data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 500
+        && data.mediaKey is string && data.mediaKey.size() >= 1 && data.mediaKey.size() <= 200
+        && data.caption is string && data.caption.size() <= 300
+        && isValidDateString(data.takenAt)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidProjectUpdate(data, projectId) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'text', 'date', 'photoUrl', 'photoCaption', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'text', 'date', 'photoUrl', 'photoCaption', 'createdAt'])
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.projectId is string && data.projectId == projectId && isValidId(data.projectId)
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
+        && isValidDateString(data.date)
+        && data.photoUrl is string && data.photoUrl.size() <= 500
+        && data.photoCaption is string && data.photoCaption.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDeadline(data) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'projectName', 'title', 'dueDate', 'completed', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'projectName', 'title', 'dueDate', 'completed', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.projectId is string && isValidId(data.projectId)
+        && data.projectName is string && data.projectName.size() >= 1 && data.projectName.size() <= 140
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && isValidDateString(data.dueDate)
+        && data.completed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicShare(data) {
+      return data.keys().hasAll([
+          'ownerId', 'projectId', 'active', 'projectName', 'projectType',
+          'description', 'status', 'studioName', 'startDate', 'expectedEndDate',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'projectId', 'active', 'projectName', 'projectType',
+          'description', 'status', 'studioName', 'startDate', 'expectedEndDate',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.projectId is string && isValidId(data.projectId)
+        && data.active is bool
+        && data.projectName is string && data.projectName.size() >= 1 && data.projectName.size() <= 140
+        && isValidProjectType(data.projectType)
+        && data.description is string && data.description.size() <= 4000
+        && isValidProjectStatus(data.status)
+        && data.studioName is string && data.studioName.size() <= 120
+        && isOptionalDateString(data.startDate)
+        && isOptionalDateString(data.expectedEndDate)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicSharePhoto(data) {
+      return data.keys().hasAll(['ownerId', 'imageUrl', 'caption', 'takenAt', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'imageUrl', 'caption', 'takenAt', 'createdAt'])
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 500
+        && data.caption is string && data.caption.size() <= 300
+        && isValidDateString(data.takenAt)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPublicShareUpdate(data) {
+      return data.keys().hasAll(['ownerId', 'text', 'date', 'photoUrl', 'photoCaption', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'text', 'date', 'photoUrl', 'photoCaption', 'createdAt'])
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
+        && isValidDateString(data.date)
+        && data.photoUrl is string && data.photoUrl.size() <= 500
+        && data.photoCaption is string && data.photoCaption.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Private Architect Profiles (PII isolated to owner only)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'studioName', 'email', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Architect Projects
+    match /projects/{projectId} {
+      allow get: if isSignedIn() && isValidId(projectId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(projectId)
+        && existing().ownerId == request.auth.uid
+        && isValidProject(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Edit Project Details
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'clientName', 'clientContact', 'projectType', 'address',
+            'description', 'startDate', 'expectedEndDate', 'status', 'updatedAt'
+          ]) ||
+          // Action: Archive or Restore Project
+          incoming().diff(existing()).affectedKeys().hasOnly(['archived', 'updatedAt']) ||
+          // Action: Update Share Settings
+          incoming().diff(existing()).affectedKeys().hasOnly(['shareToken', 'shareEnabled', 'updatedAt']) ||
+          // Action: Update Cover Photo
+          incoming().diff(existing()).affectedKeys().hasOnly(['coverPhotoUrl', 'updatedAt'])
+        );
+      allow delete: if isVerifiedUser() && isValidId(projectId) && existing().ownerId == request.auth.uid;
+
+      // Project Photos Subcollection (Master Gate checks parent project ownership)
+      match /photos/{photoId} {
+        allow get: if isSignedIn()
+          && isValidId(projectId)
+          && isValidId(photoId)
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow list: if isSignedIn()
+          && isValidId(projectId)
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(photoId)
+          && isValidProjectPhoto(incoming(), projectId)
+          && incoming().createdAt == request.time
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow update: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(photoId)
+          && existing().ownerId == request.auth.uid
+          && isValidProjectPhoto(incoming(), projectId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().projectId == existing().projectId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'takenAt'])
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow delete: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(photoId)
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+      }
+
+      // Project Updates Subcollection (Master Gate checks parent project ownership)
+      match /updates/{updateId} {
+        allow get: if isSignedIn()
+          && isValidId(projectId)
+          && isValidId(updateId)
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow list: if isSignedIn()
+          && isValidId(projectId)
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(updateId)
+          && isValidProjectUpdate(incoming(), projectId)
+          && incoming().createdAt == request.time
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(updateId)
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+      }
+    }
+
+    // Deadlines (Scoped to owner & verified against parent project ownership)
+    match /deadlines/{deadlineId} {
+      allow get: if isSignedIn() && isValidId(deadlineId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(deadlineId)
+        && isValidDeadline(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/projects/$(incoming().projectId))
+        && get(/databases/$(database)/documents/projects/$(incoming().projectId)).data.ownerId == request.auth.uid;
+      allow update: if isVerifiedUser()
+        && isValidId(deadlineId)
+        && existing().ownerId == request.auth.uid
+        && isValidDeadline(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().projectId == existing().projectId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Toggle Completed
+          incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'updatedAt']) ||
+          // Action: Edit Deadline Details
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'dueDate', 'projectName', 'updatedAt'])
+        );
+      allow delete: if isVerifiedUser() && isValidId(deadlineId) && existing().ownerId == request.auth.uid;
+    }
+
+    // Public Client Share Snapshots (Unguessable tokens, never listable, revocable)
+    match /publicShares/{shareToken} {
+      allow get: if isValidShareToken(shareToken)
+        && (
+          existing().active == true ||
+          (isSignedIn() && existing().ownerId == request.auth.uid)
+        );
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidShareToken(shareToken)
+        && isValidPublicShare(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/projects/$(incoming().projectId))
+        && get(/databases/$(database)/documents/projects/$(incoming().projectId)).data.ownerId == request.auth.uid;
+      allow update: if isVerifiedUser()
+        && isValidShareToken(shareToken)
+        && existing().ownerId == request.auth.uid
+        && isValidPublicShare(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().projectId == existing().projectId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Toggle Share Link Active State
+          incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt']) ||
+          // Action: Sync Sanitized Project Details
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'active', 'projectName', 'projectType', 'description',
+            'status', 'studioName', 'startDate', 'expectedEndDate', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerifiedUser() && isValidShareToken(shareToken) && existing().ownerId == request.auth.uid;
+
+      // Public Share Photos (Master Gate checks active == true or owner)
+      match /photos/{photoId} {
+        allow get: if isValidShareToken(shareToken)
+          && isValidId(photoId)
+          && (
+            get(/databases/$(database)/documents/publicShares/$(shareToken)).data.active == true ||
+            (isSignedIn() && get(/databases/$(database)/documents/publicShares/$(shareToken)).data.ownerId == request.auth.uid)
+          );
+        allow list: if isValidShareToken(shareToken)
+          && (
+            get(/databases/$(database)/documents/publicShares/$(shareToken)).data.active == true ||
+            (isSignedIn() && get(/databases/$(database)/documents/publicShares/$(shareToken)).data.ownerId == request.auth.uid)
+          );
+        allow create: if isVerifiedUser()
+          && isValidShareToken(shareToken)
+          && isValidId(photoId)
+          && isValidPublicSharePhoto(incoming())
+          && incoming().createdAt == request.time
+          && get(/databases/$(database)/documents/publicShares/$(shareToken)).data.ownerId == request.auth.uid;
+        allow update: if isVerifiedUser()
+          && isValidShareToken(shareToken)
+          && isValidId(photoId)
+          && existing().ownerId == request.auth.uid
+          && isValidPublicSharePhoto(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'takenAt'])
+          && get(/databases/$(database)/documents/publicShares/$(shareToken)).data.ownerId == request.auth.uid;
+        allow delete: if isVerifiedUser()
+          && isValidShareToken(shareToken)
+          && isValidId(photoId)
+          && get(/databases/$(database)/documents/publicShares/$(shareToken)).data.ownerId == request.auth.uid;
+      }
+
+      // Public Share Updates (Master Gate checks active == true or owner)
+      match /updates/{updateId} {
+        allow get: if isValidShareToken(shareToken)
+          && isValidId(updateId)
+          && (
+            get(/databases/$(database)/documents/publicShares/$(shareToken)).data.active == true ||
+            (isSignedIn() && get(/databases/$(database)/documents/publicShares/$(shareToken)).data.ownerId == request.auth.uid)
+          );
+        allow list: if isValidShareToken(shareToken)
+          && (
+            get(/databases/$(database)/documents/publicShares/$(shareToken)).data.active == true ||
+            (isSignedIn() && get(/databases/$(database)/documents/publicShares/$(shareToken)).data.ownerId == request.auth.uid)
+          );
+        allow create: if isVerifiedUser()
+          && isValidShareToken(shareToken)
+          && isValidId(updateId)
+          && isValidPublicShareUpdate(incoming())
+          && incoming().createdAt == request.time
+          && get(/databases/$(database)/documents/publicShares/$(shareToken)).data.ownerId == request.auth.uid;
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidShareToken(shareToken)
+          && isValidId(updateId)
+          && get(/databases/$(database)/documents/publicShares/$(shareToken)).data.ownerId == request.auth.uid;
+      }
+    }
+  }
+}
